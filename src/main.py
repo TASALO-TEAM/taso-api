@@ -36,6 +36,7 @@ from src.logging_config import setup_logging
 from src.services.alert_notifier import notify as notify_support_group
 from src.services import alert_throttle
 from src.services import watchdog
+from src.services import health_report
 from src.version import VERSION
 
 settings = get_settings()
@@ -96,7 +97,7 @@ def _guess_client(user_agent: str) -> str:
 
 # Paths excluidos del tracking de api_request_log (ruido, no aportan a las
 # estadísticas de uso público — ver docs/plans/2026-07-08-status-command-v2.md)
-_TRACKING_EXCLUDED_PATHS = {"/api/v1/health", "/docs", "/openapi.json", "/redoc"}
+_TRACKING_EXCLUDED_PATHS = {"/api/v1/health", "/api/v1/health/deep", "/docs", "/openapi.json", "/redoc"}
 _TRACKING_EXCLUDED_PREFIXES = ("/api/v1/admin/stats",)
 
 
@@ -333,7 +334,25 @@ async def health_check():
         "git_commit_date": _GIT_BUILD_INFO["commit_date"],
         "db": "connected" if app.state.db_connected else "disconnected",
         "database_url": settings.database_url.split("://")[0],  # Solo el tipo
+        **health_report.snapshot(getattr(app.state, "engine", None)),
     }
+
+
+@app.get("/api/v1/health/deep", tags=["Health"])
+async def health_deep():
+    """
+    Salud profunda: hace un SELECT 1 real con tope de 3 s. Responde 503 si la DB no
+    contesta, para que un monitor externo lo detecte. /health se mantiene rapido y sin DB.
+    """
+    engine = getattr(app.state, "engine", None)
+    probe = await health_report.db_probe(engine) if engine is not None else {"ok": False, "ms": 0, "error": "sin_engine"}
+    body = {
+        "ok": probe["ok"],
+        "version": API_VERSION,
+        "db": probe,
+        **health_report.snapshot(engine),
+    }
+    return JSONResponse(status_code=200 if probe["ok"] else 503, content=body)
 
 
 # =============================================================================
