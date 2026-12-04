@@ -18,6 +18,7 @@ from src.scrapers.binance import fetch_binance
 from src.scrapers.bcc import fetch_bcc
 from src.scrapers.qvapay import fetch_qvapay
 from src.models.rate_snapshot import RateSnapshot
+from src.services import last_good
 
 logger = logging.getLogger(__name__)
 
@@ -333,6 +334,21 @@ async def save_snapshot(session: AsyncSession, source: str, data: Any) -> None:
 
     # Crear registros
     now = datetime.now(timezone.utc)
+    if source == "eltoque":
+        # Dato fresco a memoria/archivo ANTES de tocar la DB: si la DB esta caida,
+        # /tasas/eltoque sigue sirviendo la tasa vigente (only_if_newer: no pisa la
+        # lectura de DB, que si trae change/prev_rate).
+        last_good.remember(
+            "eltoque",
+            {
+                i["currency"]: {
+                    "rate": i["sell_rate"], "change": "neutral", "prev_rate": None, "offers": i.get("offers"),
+                }
+                for i in normalized
+            },
+            now,
+            only_if_newer=True,
+        )
     snapshots = []
 
     for item in normalized:
@@ -417,6 +433,9 @@ async def _get_previous_qvapay_average(
 # Un solo worker uvicorn: una caché de proceso basta (no hace falta Redis).
 # Los datos solo cambian cuando el scheduler guarda tasas nuevas, y ahí se invalida.
 RATES_CACHE_TTL_SECONDS = 45.0
+# Tope de una lectura de tasas en DB (el pool ya corta a 5 s; esto cubre consultas lentas).
+DB_READ_TIMEOUT_S = 10.0
+_live_fallback_lock = asyncio.Lock()
 _rates_cache: dict[tuple, tuple[float, Any]] = {}
 _rates_lock = asyncio.Lock()
 
@@ -693,13 +712,42 @@ async def get_source_rates(
     if use_cache and (hit := _cache_get(key)) is not None:
         return hit
     try:
-        value = await _get_source_rates(session, source, max_age_minutes)
-    except SQLAlchemyError as e:
-        logger.error(f"DB error in get_source_rates for {source}: {e}")
+        # Tope propio: una DB lenta no debe retener el request (ni el pool) mas de 10 s.
+        value = await asyncio.wait_for(
+            _get_source_rates(session, source, max_age_minutes), timeout=DB_READ_TIMEOUT_S
+        )
+    except Exception as e:  # SQLAlchemyError, TimeoutError del pool/asyncpg/wait_for, OSError
+        logger.error("DB error in get_source_rates for %s: %r", source, e)
         return {}, None
-    if use_cache and value[0]:
-        _cache_put(key, value)
+    if value[0]:
+        last_good.remember(source, *value)
+        if use_cache:
+            _cache_put(key, value)
     return value
+
+
+async def eltoque_fallback() -> tuple[dict[str, dict], datetime | None]:
+    """Tasas de ElToque cuando la DB no entrega nada: ultima buena (memoria/archivo)
+    y, si no hay ninguna (instalacion nueva), consulta en vivo con un solo vuelo."""
+    rates, updated_at = last_good.recall("eltoque")
+    if rates:
+        return rates, updated_at
+    async with _live_fallback_lock:
+        rates, updated_at = last_good.recall("eltoque")  # otro request pudo llenarla
+        if rates:
+            return rates, updated_at
+        data = await _fetch_safe(_fetch_eltoque_merged, 20, "ElToque")
+        if not data:
+            return {}, None
+        now = datetime.now(timezone.utc)
+        rates = {
+            r["currency"]: {
+                "rate": r["sell_rate"], "change": "neutral", "prev_rate": None, "offers": r.get("offers"),
+            }
+            for r in _normalize_eltoque_data(data)
+        }
+        last_good.remember("eltoque", rates, now)
+        return rates, now
 
 
 async def _get_source_rates(

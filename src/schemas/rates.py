@@ -62,6 +62,10 @@ class ElToqueRatesResponse(SourceRatesResponse):
     """Respuesta de /tasas/eltoque: igual que SourceRatesResponse pero con name/group/tier/offers/order."""
 
     rates: dict[str, ElToqueRate] = Field(..., description="Tasas por moneda, ya ordenadas por grupo")
+    stale: bool = Field(
+        False, description="True si los datos son mas viejos que max_age_minutes (p. ej. servidos desde el respaldo)"
+    )
+    age_seconds: int | None = Field(None, description="Antiguedad de los datos en segundos")
 
 
 class LatestRatesData(BaseModel):
