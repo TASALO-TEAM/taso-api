@@ -34,6 +34,8 @@ from src.routers import liquidations as liquidations_router
 from src.services.liq_collector import LiqCollector
 from src.logging_config import setup_logging
 from src.services.alert_notifier import notify as notify_support_group
+from src.services import alert_throttle
+from src.services import watchdog
 from src.version import VERSION
 
 settings = get_settings()
@@ -230,9 +232,15 @@ async def lifespan(app: FastAPI):
     # Aviso de arranque al grupo de soporte (mismo patrón que taso-gcg/taso-bot)
     await notify_support_group(f"🚀 taso-api v{API_VERSION} ({_GIT_BUILD_INFO['commit']}) en línea.")
 
+    # Watchdog (A7): latido del loop + hilo guardian + sonda de DB. No bajo pytest.
+    app.state.watchdog_tasks = []
+    if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("WATCHDOG_ENABLED", "1") != "0":
+        app.state.watchdog_tasks = watchdog.start(app.state.engine)
+
     yield
 
     # Shutdown
+    watchdog.stop(getattr(app.state, "watchdog_tasks", []))
     _liq = getattr(app.state, "liq_collector", None)
     if _liq is not None:
         await _liq.stop()
@@ -407,13 +415,22 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
     # Aviso al grupo de soporte, fire-and-forget (mismo criterio que
-    # _log_request más arriba: no bloquea la respuesta al cliente)
-    resumen = f"{type(exc).__name__}: {exc}"[:300]
-    asyncio.create_task(
-        notify_support_group(
-            f"⚠️ Error no controlado en taso-api ({request.method} {request.url.path}): {resumen}"
+    # _log_request más arriba: no bloquea la respuesta al cliente).
+    # Limitado: un mismo tipo de error avisa una vez por ventana (incidente 2026-12-04: ~650 avisos).
+    suppressed = alert_throttle.check(alert_throttle.key_for(exc))
+    if suppressed is not None:
+        detalle = (str(exc) or repr(exc))[:300]
+        extra = (
+            f" (+{suppressed} iguales suprimidos en los últimos {alert_throttle.WINDOW_S // 60} min)"
+            if suppressed
+            else ""
         )
-    )
+        asyncio.create_task(
+            notify_support_group(
+                f"⚠️ Error no controlado en taso-api ({request.method} {request.url.path}): "
+                f"{type(exc).__name__}: {detalle}{extra}"
+            )
+        )
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
