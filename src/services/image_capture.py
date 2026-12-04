@@ -76,7 +76,11 @@ async def capture_and_store_image(
     await ensure_directory_exists(output_path)
 
     previous = await get_latest_image(db, source)
+    previous_date = _cuba_date(previous.captured_at) if previous else None
     hash_before = _sha256(output_path)
+    # Liberar la conexion del pool ANTES de la descarga (hasta ~100 s): una sesion
+    # con transaccion abierta retenia un hueco del pool todo ese tiempo (incidente 2026-12-04).
+    await db.rollback()
 
     download_result = await download_eltoque_post_image(output_path)
 
@@ -86,11 +90,12 @@ async def capture_and_store_image(
         # captured_at (el bot lo usa para saber si la imagen es de hoy).
         if (
             hash_before
-            and previous
+            and previous_date
             and _sha256(output_path) == hash_before
-            and _cuba_date(previous.captured_at) < datetime.now(CUBA_TZ).date()
+            and previous_date < datetime.now(CUBA_TZ).date()
         ):
-            logger.warning("[capture] Imagen identica a la de %s: aun no hay imagen de hoy (stale)", _cuba_date(previous.captured_at))
+            logger.warning("[capture] Imagen identica a la de %s: aun no hay imagen de hoy (stale)", previous_date)
+            previous = await get_latest_image(db, source)  # re-leer: rollback expiro la instancia
             return {
                 "success": True,
                 "image": previous,
