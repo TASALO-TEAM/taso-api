@@ -52,7 +52,7 @@ def remember(source: str, rates: dict, updated_at: Optional[datetime], only_if_n
     if updated_at.tzinfo is None:
         updated_at = updated_at.replace(tzinfo=timezone.utc)
     prev = _mem.get(source)
-    if only_if_newer and prev and prev[1] >= updated_at:
+    if only_if_newer and prev and prev[1] > updated_at:  # igual pasa: la lectura de DB trae change/prev_rate
         return
     _mem[source] = (copy.deepcopy(rates), updated_at)
 

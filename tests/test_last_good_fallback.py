@@ -111,3 +111,31 @@ async def test_save_snapshot_alimenta_last_good_antes_de_la_db():
     session = MagicMock()
     await rates_service.save_snapshot(session, "eltoque", {"tasas": {"USD": 525.0}, "meta": {}})
     assert last_good.recall("eltoque")[0]["USD"]["rate"] == 525.0
+
+
+@pytest.mark.asyncio
+async def test_lectura_db_mas_vieja_no_hace_retroceder_last_good(monkeypatch):
+    fresco = {"USD": {"rate": 530.0, "change": "neutral", "prev_rate": None, "offers": None}}
+    now = datetime.now(timezone.utc)
+    last_good.remember("eltoque", fresco, now, only_if_newer=True)  # lo que mete el scheduler
+
+    async def vieja(*a, **k):
+        return USD, now - timedelta(minutes=30)
+
+    monkeypatch.setattr(rates_service, "_get_source_rates", vieja)
+    await rates_service.get_source_rates(MagicMock(), "eltoque", use_cache=False)
+    assert last_good.recall("eltoque")[0] == fresco
+
+
+@pytest.mark.asyncio
+async def test_misma_marca_la_lectura_db_con_cambio_reemplaza_la_del_scheduler(monkeypatch):
+    ts = datetime.now(timezone.utc)
+    neutral = {"USD": {"rate": 520.0, "change": "neutral", "prev_rate": None, "offers": 12}}
+    last_good.remember("eltoque", neutral, ts, only_if_newer=True)
+
+    async def db(*a, **k):
+        return USD, ts
+
+    monkeypatch.setattr(rates_service, "_get_source_rates", db)
+    await rates_service.get_source_rates(MagicMock(), "eltoque", use_cache=False)
+    assert last_good.recall("eltoque")[0] == USD

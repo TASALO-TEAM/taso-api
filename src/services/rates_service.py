@@ -720,7 +720,7 @@ async def get_source_rates(
         logger.error("DB error in get_source_rates for %s: %r", source, e)
         return {}, None
     if value[0]:
-        last_good.remember(source, *value)
+        last_good.remember(source, *value, only_if_newer=True)
         if use_cache:
             _cache_put(key, value)
     return value
