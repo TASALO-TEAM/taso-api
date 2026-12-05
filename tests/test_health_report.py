@@ -67,3 +67,16 @@ def test_db_probe_fallo_devuelve_error_sin_lanzar():
 def test_db_probe_respeta_el_timeout():
     r = asyncio.run(hr.db_probe(_EngineColgado(), timeout=0.05))
     assert r["ok"] is False and r["ms"] < 1000
+
+
+def test_pool_overflow_nunca_negativo():
+    class _Pool:
+        def size(self): return 8
+        def checkedout(self): return 1
+        def overflow(self): return -7  # SQLAlchemy: negativo = huecos libres
+
+    class _Eng:
+        class sync_engine:
+            pool = _Pool()
+
+    assert hr.pool_stats(_Eng) == {"size": 8, "checked_out": 1, "overflow": 0}

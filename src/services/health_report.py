@@ -23,7 +23,7 @@ def pool_stats(engine) -> dict:
         return {
             "size": pool.size(),
             "checked_out": pool.checkedout(),
-            "overflow": pool.overflow(),
+            "overflow": max(0, pool.overflow()),  # SQLAlchemy da negativo = huecos libres
         }
     except Exception:
         return {}
