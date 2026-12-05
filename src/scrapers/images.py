@@ -28,6 +28,7 @@ import os
 import shutil
 import signal
 import sys
+import time
 from pathlib import Path
 from typing import Dict, List
 
@@ -59,6 +60,48 @@ _CHROMIUM_ARGS = [
 ]
 
 
+DIAG_KEEP = 5
+
+
+def _diag_dir() -> Path:
+    env = os.environ.get("TASALO_DATA_DIR")
+    return (Path(env) if env else Path(__file__).resolve().parents[2] / "data") / "diagnostics"
+
+
+def _podar_diagnosticos(directorio: Path, keep: int = DIAG_KEEP) -> None:
+    """Deja solo los `keep` diagnosticos mas recientes (cada uno = .png + .html)."""
+    try:
+        grupos = sorted({f.stem for f in directorio.glob("captura_*")}, reverse=True)
+        for stem in grupos[keep:]:
+            for f in directorio.glob(f"{stem}.*"):
+                f.unlink()
+    except Exception:
+        pass
+
+
+async def _guardar_diagnostico(page, directorio: Path = None) -> str:
+    """Guarda captura y HTML cuando falla la descarga (en data/diagnostics, NO en static).
+
+    Devuelve un resumen (botones visibles + nombre del diagnostico) para el mensaje de
+    error. Nunca lanza ni tarda mas de ~20 s.
+    """
+    try:
+        d = directorio or _diag_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        stem = time.strftime("captura_%Y%m%d_%H%M%S")
+        try:
+            await asyncio.wait_for(page.screenshot(path=str(d / f"{stem}.png")), timeout=10)
+        except Exception as e:
+            logger.warning("[download] no se pudo guardar el screenshot de diagnostico: %r", e)
+        html = await asyncio.wait_for(page.content(), timeout=5)
+        (d / f"{stem}.html").write_text(html[:200_000], encoding="utf-8")
+        botones = await asyncio.wait_for(page.get_by_role("button").all_inner_texts(), timeout=5)
+        _podar_diagnosticos(d)
+        return f"botones={[b.strip()[:30] for b in botones][:8]} diag={stem}"
+    except Exception as e:
+        return f"sin diagnostico ({e!r})"
+
+
 async def _download_in_process(output_path: str, timeout: int = 30000) -> Dict:
     """Descarga real con Playwright. Debe ejecutarse SOLO en el subproceso."""
     try:
@@ -80,9 +123,10 @@ async def _download_in_process(output_path: str, timeout: int = 30000) -> Dict:
                 try:
                     await button.wait_for(state="visible", timeout=BUTTON_WAIT_MS)
                 except PlaywrightError:
+                    diag = await _guardar_diagnostico(page)
                     return {
                         "success": False,
-                        "error": f"Botón '{BUTTON_TEXT}' no visible tras {BUTTON_WAIT_MS}ms",
+                        "error": f"Botón '{BUTTON_TEXT}' no visible tras {BUTTON_WAIT_MS}ms ({diag})",
                     }
 
                 try:
@@ -90,7 +134,8 @@ async def _download_in_process(output_path: str, timeout: int = 30000) -> Dict:
                         await button.click()
                     download = await download_info.value
                 except PlaywrightError as e:
-                    return {"success": False, "error": f"No se disparó descarga tras el clic: {e}"}
+                    diag = await _guardar_diagnostico(page)
+                    return {"success": False, "error": f"No se disparó descarga tras el clic: {e} ({diag})"}
 
                 await download.save_as(output_path)
                 file_size = os.path.getsize(output_path)
