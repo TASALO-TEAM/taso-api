@@ -34,6 +34,9 @@ from src.routers import liquidations as liquidations_router
 from src.services.liq_collector import LiqCollector
 from src.logging_config import setup_logging
 from src.services.alert_notifier import notify as notify_support_group
+from src.services import alert_throttle
+from src.services import watchdog
+from src.services import health_report
 from src.version import VERSION
 
 settings = get_settings()
@@ -94,7 +97,7 @@ def _guess_client(user_agent: str) -> str:
 
 # Paths excluidos del tracking de api_request_log (ruido, no aportan a las
 # estadísticas de uso público — ver docs/plans/2026-07-08-status-command-v2.md)
-_TRACKING_EXCLUDED_PATHS = {"/api/v1/health", "/docs", "/openapi.json", "/redoc"}
+_TRACKING_EXCLUDED_PATHS = {"/api/v1/health", "/api/v1/health/deep", "/docs", "/openapi.json", "/redoc"}
 _TRACKING_EXCLUDED_PREFIXES = ("/api/v1/admin/stats",)
 
 
@@ -230,9 +233,15 @@ async def lifespan(app: FastAPI):
     # Aviso de arranque al grupo de soporte (mismo patrón que taso-gcg/taso-bot)
     await notify_support_group(f"🚀 taso-api v{API_VERSION} ({_GIT_BUILD_INFO['commit']}) en línea.")
 
+    # Watchdog (A7): latido del loop + hilo guardian + sonda de DB. No bajo pytest.
+    app.state.watchdog_tasks = []
+    if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("WATCHDOG_ENABLED", "1") != "0":
+        app.state.watchdog_tasks = watchdog.start(app.state.engine)
+
     yield
 
     # Shutdown
+    watchdog.stop(getattr(app.state, "watchdog_tasks", []))
     _liq = getattr(app.state, "liq_collector", None)
     if _liq is not None:
         await _liq.stop()
@@ -325,7 +334,25 @@ async def health_check():
         "git_commit_date": _GIT_BUILD_INFO["commit_date"],
         "db": "connected" if app.state.db_connected else "disconnected",
         "database_url": settings.database_url.split("://")[0],  # Solo el tipo
+        **health_report.snapshot(getattr(app.state, "engine", None)),
     }
+
+
+@app.get("/api/v1/health/deep", tags=["Health"])
+async def health_deep():
+    """
+    Salud profunda: hace un SELECT 1 real con tope de 3 s. Responde 503 si la DB no
+    contesta, para que un monitor externo lo detecte. /health se mantiene rapido y sin DB.
+    """
+    engine = getattr(app.state, "engine", None)
+    probe = await health_report.db_probe(engine) if engine is not None else {"ok": False, "ms": 0, "error": "sin_engine"}
+    body = {
+        "ok": probe["ok"],
+        "version": API_VERSION,
+        "db": probe,
+        **health_report.snapshot(engine),
+    }
+    return JSONResponse(status_code=200 if probe["ok"] else 503, content=body)
 
 
 # =============================================================================
@@ -407,13 +434,22 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
     # Aviso al grupo de soporte, fire-and-forget (mismo criterio que
-    # _log_request más arriba: no bloquea la respuesta al cliente)
-    resumen = f"{type(exc).__name__}: {exc}"[:300]
-    asyncio.create_task(
-        notify_support_group(
-            f"⚠️ Error no controlado en taso-api ({request.method} {request.url.path}): {resumen}"
+    # _log_request más arriba: no bloquea la respuesta al cliente).
+    # Limitado: un mismo tipo de error avisa una vez por ventana (incidente 2026-12-04: ~650 avisos).
+    suppressed = alert_throttle.check(alert_throttle.key_for(exc))
+    if suppressed is not None:
+        detalle = (str(exc) or repr(exc))[:300]
+        extra = (
+            f" (+{suppressed} iguales suprimidos en los últimos {alert_throttle.WINDOW_S // 60} min)"
+            if suppressed
+            else ""
         )
-    )
+        asyncio.create_task(
+            notify_support_group(
+                f"⚠️ Error no controlado en taso-api ({request.method} {request.url.path}): "
+                f"{type(exc).__name__}: {detalle}{extra}"
+            )
+        )
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

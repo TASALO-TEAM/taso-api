@@ -14,7 +14,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict
 
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
@@ -45,6 +45,10 @@ async def prune_old_rates(db: AsyncSession, days: int | None = None) -> PruneRes
         days = get_settings().rates_retention_days
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    # El engine limita las consultas a 15 s (database.py); el borrado masivo necesita mas. SET LOCAL dura hasta el commit.
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("SET LOCAL statement_timeout = '120s'"))
 
     rate_stmt = delete(RateSnapshot).where(RateSnapshot.fetched_at < cutoff)
     rate_result = await db.execute(rate_stmt)

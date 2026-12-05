@@ -91,14 +91,19 @@ def get_engine(database_url: str, echo: bool = False):
         # PostgreSQL/asyncpg — manejar SSL si está presente en la URL
         connect_args, url = _parse_ssl_params(url)
         connect_args.setdefault("statement_cache_size", 0)
+        # Ninguna consulta de peticion retiene un hueco del pool mas de 15 s (incidente 2026-12-04:
+        # consultas de 20 s agotaron el pool). Jobs largos (poda) suben el limite con SET LOCAL.
+        # shortcut: server_settings no funciona con pgbouncer en modo transaccion; hoy es conexion directa.
+        connect_args.setdefault("command_timeout", 30)
+        connect_args.setdefault("server_settings", {"statement_timeout": "15000"})
         _engine = create_async_engine(
             url.render_as_string(hide_password=False),
             echo=echo,
             pool_pre_ping=True,
-            # 1 worker, ~2 req/min: un pool chico basta y ahorra conexiones a Supabase
-            pool_size=3,
-            max_overflow=2,
-            pool_timeout=10,
+            # 12 < max_connections=60 de Supabase; bot, gcg, app, scheduler y alertas comparten el pool
+            pool_size=8,
+            max_overflow=4,
+            pool_timeout=5,
             pool_recycle=1800,
             connect_args=connect_args,
         )

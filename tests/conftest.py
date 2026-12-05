@@ -13,9 +13,20 @@ os.environ["LOG_BOT_TOKEN"] = ""
 os.environ["LOG_CHAT_ID"] = ""
 # El lifespan real tambien arrancaria el colector de liquidaciones (websockets a internet).
 os.environ["LIQ_COLLECTOR_ENABLED"] = "0"
+# El respaldo de tasas (last_good) escribe en disco: aislarlo del repo y entre tests.
+import tempfile
+os.environ["TASALO_DATA_DIR"] = tempfile.mkdtemp(prefix="taso-test-data-")
 
 from src.database import Base
 from src.main import app
+from src.services import last_good
+
+
+@pytest.fixture(autouse=True)
+def _reset_last_good():
+    last_good.reset()
+    yield
+    last_good.reset()
 
 
 @pytest.fixture

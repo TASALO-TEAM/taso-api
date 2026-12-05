@@ -200,16 +200,24 @@ async def get_eltoque_rates(
     rates, updated_at = await rates_service.get_source_rates(
         db, 'eltoque', max_age_minutes, use_cache=True
     )
+    if not rates:
+        # DB caida/saturada o sin datos: nunca devolver tasas vacias ni 500.
+        rates, updated_at = await rates_service.eltoque_fallback()
     not_modified = _conditional(
         request, response, f"eltoque|{max_age_minutes}", {"eltoque": updated_at} if updated_at else {}
     )
     if not_modified is not None:
         return not_modified
 
+    age_seconds = (
+        max(0, int((datetime.now(timezone.utc) - updated_at).total_seconds())) if updated_at else None
+    )
     return ElToqueRatesResponse(
         source='eltoque',
         rates=build_eltoque_rates(rates),
-        updated_at=updated_at or datetime.now(timezone.utc)
+        updated_at=updated_at or datetime.now(timezone.utc),
+        stale=age_seconds is None or age_seconds > max_age_minutes * 60,
+        age_seconds=age_seconds,
     )
 
 
