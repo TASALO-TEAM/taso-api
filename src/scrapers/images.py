@@ -46,8 +46,8 @@ BROWSER_CLOSE_TIMEOUT_S = 8
 # Timeout DURO del subproceso completo (s). Mata el grupo de procesos al vencer.
 HARD_TIMEOUT_S = 100
 # Límites de memoria del scope aislado (si hay user-manager de systemd).
-SCOPE_MEMORY_MAX = "350M"
-SCOPE_MEMORY_HIGH = "300M"
+SCOPE_MEMORY_MAX = "600M"
+SCOPE_MEMORY_HIGH = "550M"
 
 _CHROMIUM_ARGS = [
     "--no-sandbox",
