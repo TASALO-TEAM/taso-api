@@ -85,3 +85,33 @@ Actualizado: 2026-11-11. Plan completo: `tasalo/docs/plans/2026-11-10-codigo-mue
 - **Ojo:** 519 MB esta cerca de MemoryHigh=550M; si vuelve a fallar, mirar esto primero.
 - **Sin probar:** recortar memoria de Chromium (flags / bloquear recursos). Opcional: `chromium-1208` (364 MB de disco) no lo usa la captura (usa chrome-headless-shell); no se borro.
 - **Reevaluar Obscura** si una version nueva genera el canvas y la descarga.
+
+## Sesion 2026-12-27 (tarde): Obscura, "pausar" Chromium y auditoria
+
+### Estado
+- **Commit subido a main, SIN DESPLEGAR** (falta OK de Ersus: `git pull` en el VPS y `sudo systemctl restart taso-api`, fuera de 8:10-9:00 Cuba).
+- **Que cambia:** `POST /eltoque/capture` (cada `/toqueimg`) ya no abre Chromium si la imagen de hoy (capturada desde las 8:00 Cuba) esta guardada. Si ya hay una captura en curso sirve la anterior como `stale`. El job de las 8:15 no cambia. Volver atras: `TOQUEIMG_ALWAYS_CAPTURE=true` en `.env` + reinicio. Con el valor por defecto no se puede forzar una recaptura de la imagen de hoy. Suite: 426 pasan.
+- **Verificar tras desplegar:** `/toqueimg` dos veces; en `journalctl -u taso-api` no debe salir `Imagen refrescada` por esas peticiones.
+
+### Obscura
+- Instalado v0.2.9 en `/home/ersus/.local/bin/obscura` (sha256 del tar `c96b3997f6a9993b113d3f680d4c0799583dace51bc6329803b34d9ec9c71b25`). `obscura mcp` responde y lista las herramientas `browser_*`.
+- **No sirve para la imagen del bot:** sin descarga; en foto de pantalla solo salen banderas/flechas a tamano pequeno (tarjeta 600 px), con zoom o recorte se pierden. No repetir.
+- El Claude Code del VPS es del usuario `mowgli` (no de `ersus`). NO se toco su cuenta. Comando para que lo active el:
+  `mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.9/obscura-x86_64-linux.tar.gz | tar xz && claude mcp add --scope user obscura -- $HOME/.local/bin/obscura mcp`
+- Memoria (RSS): mowgli 769 MB (uorbtrade 307, fcc-server 227, claude 218), ersus 453. No habia ningun Chrome abierto: Chromium en reposo no gasta RAM.
+
+### Auditoria (taso-api; carga supuesta: un bot y pocas apps, 1 proceso uvicorn)
+1. **Urgente:** el puerto 8040 responde desde internet en HTTP sin cifrar (`/api/v1/health` 200), saltandose Caddy. Arreglo: escuchar en 127.0.0.1 (antes confirmar que ningun cliente usa IP:8040).
+2. `src/scrapers/bcc.py`: `verify=False`; alguien en el camino podria colar tasas falsas. Quitarlo y probar el certificado de bc.gob.cu.
+3. `db_backup_service.create_backup` usa `subprocess.run` (hasta 600 s) dentro de un endpoint async: congela toda la API durante el backup. Arreglo: `await asyncio.to_thread(...)` en `routers/db_admin.py`.
+4. `/api/v1/tasas/history/local` es publico, admite 730 dias y carga todas las filas en memoria para promediar. Arreglo: agregar en SQL o bajar el maximo.
+5. API: los errores de `/images/*` responden HTTP 200 con `ok:false`; el monitoreo los cuenta como exito. Cambiarlo exige revisar los clientes.
+- No revisado: stats, year, tickets, alertas de precio, colector de liquidaciones, dependencias, logs.
+
+### Deuda ponytail (3 marcas, 0 sin disparador)
+- `src/database.py` statement_timeout por server_settings: no vale con pgbouncer en modo transaccion.
+- `src/services/tspl_service.py` asyncio.Lock: un solo proceso; con workers, pg_advisory_xact_lock.
+- `src/services/image_capture.py` asyncio.Lock: un solo proceso; con workers, lock en Redis.
+
+### Herramientas
+- claude-mem no estaba disponible (sin MCP y el worker local 127.0.0.1:37777 no responde).

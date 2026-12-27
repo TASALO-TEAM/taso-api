@@ -11,6 +11,7 @@ coincide con lo dibujado en ella (mismo instante), sin depender de un
 endpoint cacheado aparte que podría desincronizarse.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -21,6 +22,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from src.config import get_settings
 from src.models.image_snapshot import ImageSnapshot
 from src.scrapers.images import download_eltoque_post_image, ensure_directory_exists
 from src.scrapers.cubanomic import fetch_cubanomic
@@ -52,6 +54,30 @@ def get_storage_path() -> str:
 
 def get_canonical_path() -> str:
     return os.path.join(get_storage_path(), CANONICAL_FILENAME)
+
+
+# shortcut: vale para un solo proceso uvicorn; con varios workers, lock en Redis.
+_on_demand_lock = asyncio.Lock()
+
+
+async def get_or_capture_image(db: AsyncSession, now: Optional[datetime] = None) -> Dict:
+    """Peticion bajo demanda: abre Chromium solo si falta la imagen de hoy (corte 8:00 Cuba)."""
+    image = await get_latest_image(db, "eltoque")
+    has_file = image is not None and os.path.exists(image.image_path)
+
+    if has_file and not get_settings().toqueimg_always_capture:
+        captured = image.captured_at.replace(tzinfo=image.captured_at.tzinfo or timezone.utc)
+        captured = captured.astimezone(CUBA_TZ)
+        today = (now or datetime.now(CUBA_TZ)).date()
+        if captured.date() == today and captured.hour >= 8:
+            return {"success": True, "image": image, "cached": True, "stale": False}
+
+    # Ya hay un Chromium abierto por otra peticion: servir lo que hay en vez de abrir otro.
+    if has_file and _on_demand_lock.locked():
+        return {"success": True, "image": image, "cached": True, "stale": True}
+
+    async with _on_demand_lock:
+        return await capture_and_store_image(db)
 
 
 async def capture_and_store_image(

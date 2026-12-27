@@ -197,3 +197,33 @@ class TestImagenAunNoPublicada:
         result = await capture_and_store_image(db_session, source="eltoque")
 
         assert result["stale"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dias, siempre, abre_navegador", [(0, False, False), (1, False, True), (0, True, True)])
+async def test_bajo_demanda_solo_abre_navegador_si_falta_la_de_hoy(
+    db_session, tmp_path, monkeypatch, dias, siempre, abre_navegador
+):
+    from datetime import datetime, timedelta
+    from src.services import image_capture
+
+    mediodia = datetime.now(image_capture.CUBA_TZ).replace(hour=12)
+    canonical = tmp_path / image_capture.CANONICAL_FILENAME
+    canonical.write_bytes(b"imagen")
+    db_session.add(ImageSnapshot(
+        source="eltoque", image_path=str(canonical), file_size=6,
+        captured_at=(mediodia - timedelta(days=dias)).astimezone(image_capture.timezone.utc),
+    ))
+    await db_session.commit()
+    llamadas = []
+
+    async def fake_capture(db):
+        llamadas.append(1)
+        return {"success": True}
+
+    monkeypatch.setattr(image_capture, "capture_and_store_image", fake_capture)
+    monkeypatch.setattr(image_capture.get_settings(), "toqueimg_always_capture", siempre)
+
+    await image_capture.get_or_capture_image(db_session, now=mediodia)
+
+    assert bool(llamadas) is abre_navegador

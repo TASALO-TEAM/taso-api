@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 from src.database import get_db
 from src.middleware.auth import require_auth_user_endpoints
-from src.services.image_capture import capture_and_store_image, get_latest_image
+from src.services.image_capture import get_or_capture_image, get_latest_image
 from src.services.image_alert_service import (
     get_user_alert,
     create_update_alert,
@@ -35,11 +35,11 @@ async def capture_eltoque_image_endpoint(
     """
     Refrescar la imagen del post de ElToque bajo demanda.
 
-    Siempre intenta una descarga fresca (clic en 'Guardar POST' en
-    iframe.cubanomic.com). Si la descarga falla, devuelve la imagen local
+    Devuelve la imagen de hoy sin abrir el navegador; solo descarga
+    (clic en 'Guardar POST') si falta. Si la descarga falla, devuelve la imagen local
     existente marcada como 'stale' en lugar de fallar.
     """
-    result = await capture_and_store_image(db, source="eltoque")
+    result = await get_or_capture_image(db)
 
     if not result["success"]:
         error_msg = result.get("error", "Unknown error")

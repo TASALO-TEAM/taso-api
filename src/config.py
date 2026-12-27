@@ -38,6 +38,9 @@ class Settings(BaseSettings):
         ),
     )
     
+    # /toqueimg: true = abrir Chromium en cada peticion (comportamiento anterior)
+    toqueimg_always_capture: bool = False
+
     # Scheduler
     refresh_interval_minutes: int = 15
     
