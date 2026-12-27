@@ -60,3 +60,12 @@ Actualizado: 2026-11-11. Plan completo: `tasalo/docs/plans/2026-11-10-codigo-mue
 - **Clientes:** el JSON ya trae el orden (`group` + `order`); el cliente solo agrupa y pliega "Mostrar mas" con `tier == reference`. `PREFERRED_ORDER` de respaldo en cada cliente: ZELLE tras USD y CLA tras MLC.
 - **Multiagente:** regla permanente jefe + `ayudante-haiku` (solo lectura). Ver `taso-bot/task/registro/PROTOCOLO-JEFE-AYUDANTE.md`; ya esta enlazada desde `CLAUDE.md` y `AGENTS.md` de la raiz.
 - **Trampas nuevas:** `uv run --frozen --with ruff ruff ...` (ruff no viene en el venv); en PowerShell los `python -c` con comillas anidadas fallan, usar archivo `.py` o leer el JSON completo con `ssh -T pan "cat /tmp/x.json"`.
+
+
+## Sesion 2026-12-27 - carreras de alta y suite en verde (CERRADA)
+- **Desplegado:** v0.23.2.0 (`25aed1e`) en el VPS, reiniciado 00:42 Cuba; /api/v1/health ok, journal sin tracebacks.
+- **Arreglado:** altas simultaneas en `/year` (suscripciones y `year_extra_flag`) -> se captura IntegrityError; en `/tspl` -> `asyncio.Lock` (un solo proceso uvicorn; con varios workers usar pg_advisory_xact_lock). Prueba: `tests/test_subscription_race.py`. Fechas sin zona de SQLite: `rates_service._as_utc`.
+- **Pruebas:** 423 pasan en local. `conftest.py` fuerza SQLite temporal e ignora el `.env` (sustituye las notas de "Ojo" sobre fallos preexistentes y cuelgues). Algunas pruebas todavia salen a internet (p. ej. `/admin/refresh`). No se han corrido en el VPS.
+- **Comando:** `uv run --no-sync --with pytest --with pytest-asyncio --with pytest-timeout python -m pytest --timeout=40 -q` (si el `.venv` falla: `uv sync --frozen --all-extras`, tarda ~6 min).
+- **Pendiente (no pedido aun, preguntar a Ersus):** `bcc.py` usa `verify=False`; dependencias vulnerables (starlette, urllib3, soupsieve, anyio, certifi, idna, lxml, mako, pydantic-settings); `ruff` con avisos previos; en el VPS hay sin versionar `data/`, `static/` y `src/services/rates_service.py.bak` (no tocados).
+- **Claves:** `ssh pan` entra sin clave; `sudo` pide contrasena: pedirsela a Ersus, no guardarla.
