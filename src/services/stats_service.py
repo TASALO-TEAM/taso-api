@@ -58,22 +58,14 @@ async def track_command(
     """
     now = datetime.now(timezone.utc)
 
-    # Actualizar o crear usuario
-    user = await session.get(BotUser, user_id)
-    if user:
-        user.last_seen = now
-        user.total_commands += 1
-        if username:
-            user.username = username
-    else:
-        user = BotUser(
-            user_id=user_id,
-            username=username,
-            first_seen=now,
-            last_seen=now,
-            total_commands=1,
-        )
-        session.add(user)
+    # Crear/actualizar usuario sin chocar con otro request del mismo usuario nuevo
+    await mark_user_seen(session, user_id, username=username)
+    # Incremento en SQL: dos comandos a la vez no se pisan el contador
+    await session.execute(
+        update(BotUser)
+        .where(BotUser.user_id == user_id)
+        .values(total_commands=BotUser.total_commands + 1)
+    )
 
     # Registrar comando
     stat = BotCommandStat(
