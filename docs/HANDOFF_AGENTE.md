@@ -77,3 +77,11 @@ Actualizado: 2026-11-11. Plan completo: `tasalo/docs/plans/2026-11-10-codigo-mue
 - **Ojo:** la primera captura tras reiniciar (12:35) fallo con "boton no visible"; la siguiente salio. Puede seguir siendo intermitente. Revisar el log tras la captura del 28/12 8:15: `journalctl -u taso-api | grep -E "capture|download"`.
 - **Si vuelve:** mirar `free -m` (swap) y `data/diagnostics/`. Capturar a mano: POST `/api/v1/images/eltoque/capture` con `X-API-Key` (ADMIN_API_KEY del `.env` del VPS).
 - **Pendiente:** python-review/api-design y ledger ponytail-debt, pedidos y no hechos.
+
+## Sesion 2026-12-27: viabilidad de Obscura en lugar de Chromium (decidido: NO cambiar)
+- **Uso de navegador en produccion:** solo la captura de `/toqueimg` (`src/scrapers/images.py`). En taso-inv y taso-hb son scripts de verificacion (con Brave en el PC). Chromium no queda residente.
+- **Prueba (VPS, Obscura v0.2.9 en /tmp, ya borrado):** carga y dibuja la pagina; el clic en "Guardar POST" no dispara descarga (2 de 2) y el canvas interceptado sale en blanco (70x141 px). Ver tambien issue h4ckf0r0day/obscura#1541 (descargas).
+- **Memoria medida (pico del scope):** Chromium 519 MB (una medida, ~16 s); Obscura 142-228 MB sin producir la imagen.
+- **Ojo:** 519 MB esta cerca de MemoryHigh=550M; si vuelve a fallar, mirar esto primero.
+- **Sin probar:** recortar memoria de Chromium (flags / bloquear recursos). Opcional: `chromium-1208` (364 MB de disco) no lo usa la captura (usa chrome-headless-shell); no se borro.
+- **Reevaluar Obscura** si una version nueva genera el canvas y la descarga.
