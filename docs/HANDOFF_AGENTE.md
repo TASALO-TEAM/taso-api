@@ -69,3 +69,11 @@ Actualizado: 2026-11-11. Plan completo: `tasalo/docs/plans/2026-11-10-codigo-mue
 - **Comando:** `uv run --no-sync --with pytest --with pytest-asyncio --with pytest-timeout python -m pytest --timeout=40 -q` (si el `.venv` falla: `uv sync --frozen --all-extras`, tarda ~6 min).
 - **Pendiente (no pedido aun, preguntar a Ersus):** `bcc.py` usa `verify=False`; dependencias vulnerables (starlette, urllib3, soupsieve, anyio, certifi, idna, lxml, mako, pydantic-settings); `ruff` con avisos previos; en el VPS hay sin versionar `data/`, `static/` y `src/services/rates_service.py.bak` (no tocados).
 - **Claves:** `ssh pan` entra sin clave; `sudo` pide contrasena: pedirsela a Ersus, no guardarla.
+
+## Sesion 2026-12-27: /toqueimg sin imagen desde el 22/12 (resuelto y desplegado)
+- **Sintoma:** el archivo servido era del 22/12 08:33; la captura fallaba (excedio 100 s / goto timeout / boton no visible) y se servia la vieja (stale).
+- **Causa probable:** scope de Chromium en 300M/350M (`src/scrapers/images.py`) con el swap del VPS lleno (1023/1023 MB, procesos de otro usuario). Con 300M se colgaba; con 550M/600M tardaba 11-15 s. No se pudo fechar por que empezo tras el 22 (journal desde el 26).
+- **Cambio:** `SCOPE_MEMORY_HIGH=550M`, `SCOPE_MEMORY_MAX=600M`. 21 tests de captura en verde. Desplegado y `taso-api` reiniciado 12:34 Cuba. Captura de las 12:37 OK (imagen del 27/12).
+- **Ojo:** la primera captura tras reiniciar (12:35) fallo con "boton no visible"; la siguiente salio. Puede seguir siendo intermitente. Revisar el log tras la captura del 28/12 8:15: `journalctl -u taso-api | grep -E "capture|download"`.
+- **Si vuelve:** mirar `free -m` (swap) y `data/diagnostics/`. Capturar a mano: POST `/api/v1/images/eltoque/capture` con `X-API-Key` (ADMIN_API_KEY del `.env` del VPS).
+- **Pendiente:** python-review/api-design y ledger ponytail-debt, pedidos y no hechos.
