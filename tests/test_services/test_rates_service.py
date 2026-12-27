@@ -40,7 +40,7 @@ async def test_fetch_all_sources_returns_all_sources():
     """fetch_all_sources ejecuta los 4 scrapers en paralelo."""
     from src.services.rates_service import fetch_all_sources
     
-    with patch('src.services.rates_service.fetch_eltoque') as mock_eltoque, \
+    with patch('src.services.rates_service._fetch_eltoque_merged') as mock_eltoque, \
          patch('src.services.rates_service.fetch_binance') as mock_binance, \
          patch('src.services.rates_service.fetch_bcc') as mock_bcc, \
          patch('src.services.rates_service.fetch_qvapay') as mock_qvapay:
@@ -64,7 +64,7 @@ async def test_fetch_all_sources_handles_individual_failures():
     """Si un scraper falla, los demás continúan."""
     from src.services.rates_service import fetch_all_sources
     
-    with patch('src.services.rates_service.fetch_eltoque') as mock_eltoque, \
+    with patch('src.services.rates_service._fetch_eltoque_merged') as mock_eltoque, \
          patch('src.services.rates_service.fetch_binance') as mock_binance, \
          patch('src.services.rates_service.fetch_bcc') as mock_bcc, \
          patch('src.services.rates_service.fetch_qvapay') as mock_qvapay:
@@ -113,34 +113,30 @@ async def test_save_snapshot_eltoque_inserts_records():
 
 
 @pytest.mark.asyncio
-async def test_get_latest_rates_returns_all_sources():
+async def test_get_latest_rates_returns_all_sources(db_session):
     """get_latest_rates retorna el snapshot más reciente de cada fuente."""
     from src.services.rates_service import get_latest_rates
-    from src.database import async_session_factory
     
-    async with async_session_factory() as session:
-        result = await get_latest_rates(session)
+    result = await get_latest_rates(db_session)
         
-        assert 'eltoque' in result
-        assert 'binance' in result
-        assert 'bcc' in result
+    assert 'eltoque' in result
+    assert 'binance' in result
+    assert 'bcc' in result
 
 
 @pytest.mark.asyncio
-async def test_get_latest_rates_eltoque_format():
+async def test_get_latest_rates_eltoque_format(db_session):
     """get_latest_rates formatea ElToque como {currency: {rate, change}}."""
     from src.services.rates_service import get_latest_rates
-    from src.database import async_session_factory
 
-    async with async_session_factory() as session:
-        result = await get_latest_rates(session)
+    result = await get_latest_rates(db_session)
 
-        eltoque = result.get('eltoque', {})
-        # Verificar estructura
-        if eltoque:
-            usd = eltoque.get('USD')
-            if usd:
-                assert 'rate' in usd or 'sell_rate' in usd
+    eltoque = result.get('eltoque', {})
+    # Verificar estructura
+    if eltoque:
+        usd = eltoque.get('USD')
+        if usd:
+            assert 'rate' in usd or 'sell_rate' in usd
 
 
 async def test_get_source_rates_db_error_returns_empty():

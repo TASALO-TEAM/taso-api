@@ -4,6 +4,7 @@ import os
 
 import pytest
 from httpx import Request, Response
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
@@ -17,9 +18,22 @@ os.environ["LIQ_COLLECTOR_ENABLED"] = "0"
 import tempfile
 os.environ["TASALO_DATA_DIR"] = tempfile.mkdtemp(prefix="taso-test-data-")
 
+# Nunca la base real: sin esto el lifespan de TestClient usaba la DATABASE_URL del .env.
+_TEST_DB = os.path.join(tempfile.mkdtemp(prefix="taso-test-db-"), "test.db")
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB}"
+
+# El .env local trae claves y servicios reales: los tests no lo leen.
+os.environ["ADMIN_API_KEY"] = "your_secret_admin_key_here"
+from src.config import Settings
+Settings.model_config["env_file"] = None
+
 from src.database import Base
 from src.main import app
 from src.services import last_good
+
+_engine = create_engine(f"sqlite:///{_TEST_DB}")
+Base.metadata.create_all(_engine)
+_engine.dispose()
 
 
 @pytest.fixture(autouse=True)

@@ -1,5 +1,8 @@
 """Tests for BCC web scraper."""
 
+import html
+import json
+
 import pytest
 from httpx import Request, Response
 
@@ -9,28 +12,11 @@ from src.scrapers.bcc import fetch_bcc
 @pytest.fixture
 def bcc_sample_html() -> str:
     """HTML de ejemplo de BCC para tests."""
-    return """
-    <html>
-    <body>
-        <table class="tabla-tablas">
-            <tbody>
-                <tr>
-                    <td>USD</td>
-                    <td class="text-right">24.00</td>
-                </tr>
-                <tr>
-                    <td>EUR</td>
-                    <td class="text-right">26.50</td>
-                </tr>
-                <tr>
-                    <td>MLC</td>
-                    <td class="text-right">10.00</td>
-                </tr>
-            </tbody>
-        </table>
-    </body>
-    </html>
-    """
+    # El BCC sirve las tasas serializadas en los props de un <astro-island>.
+    tasas = [1, [[0, {"codigoMoneda": [0, c], "tasaEspecial": [0, v]}]
+                 for c, v in (("USD", 24.0), ("EUR", 26.5), ("MLC", 10.0))]]
+    props = html.escape(json.dumps({"tasas": tasas}))
+    return f'<html><body><astro-island props="{props}"></astro-island></body></html>'
 
 
 @pytest.mark.asyncio
@@ -61,7 +47,7 @@ async def test_fetch_bcc_success(bcc_sample_html, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_fetch_bcc_empty_table(monkeypatch):
-    """fetch_bcc maneja tabla vacía."""
+    """fetch_bcc devuelve None si la pagina no trae tasas."""
     
     empty_html = "<html><body><table></table></body></html>"
     
@@ -78,7 +64,7 @@ async def test_fetch_bcc_empty_table(monkeypatch):
     
     result = await fetch_bcc()
     
-    assert result == {}
+    assert result is None
 
 
 @pytest.mark.asyncio

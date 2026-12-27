@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 from src.main import app
-from src.database import get_engine, get_session_maker, async_session_factory
+from src import database
 from src.models.rate_snapshot import RateSnapshot
 
 
@@ -20,7 +20,7 @@ def client():
 @pytest.fixture
 async def db_session():
     """Crear sesión de base de datos para tests."""
-    async with async_session_factory() as session:
+    async with database.async_session_factory() as session:
         yield session
         await session.rollback()
 
@@ -71,6 +71,8 @@ async def sample_data(db_session):
         ),
     ]
     
+    # Otros tests comparten la base: partir de la tabla vacia.
+    await db_session.execute(text("DELETE FROM rate_snapshots"))
     for snap in snapshots:
         db_session.add(snap)
     

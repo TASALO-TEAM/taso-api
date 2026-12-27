@@ -5,10 +5,11 @@ import os
 from datetime import datetime, timedelta, timezone
 
 # Configurar DB de prueba ANTES de importar nada más
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_resilient.db"
+os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./test_resilient.db")
 
 from sqlalchemy import select, func, delete
-from src.database import get_engine, async_session_factory, Base
+from src import database
+from src.database import get_engine, Base
 from src.models.rate_snapshot import RateSnapshot
 from src.services import rates_service
 
@@ -31,17 +32,9 @@ async def test_fallback_strategy():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     
-    # Asegurar que async_session_factory esté inicializada
-    if async_session_factory is None:
-        from src.database import async_session_factory as factory
-        print(f"⚠️ async_session_factory es None, usando factory local: {factory}")
-    
     print("✅ DB inicializada\n")
     
-    # Usar la factory directamente del módulo
-    from src.database import async_session_factory as session_factory
-    
-    async with session_factory() as session:
+    async with database.async_session_factory() as session:
         # 2. Limpiar datos existentes
         print("🗑️ Limpiando datos existentes...")
         await session.execute(delete(RateSnapshot))

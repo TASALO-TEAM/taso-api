@@ -1,48 +1,5 @@
-﻿"""Tests for the /year/* public (e2e) endpoints.
+﻿"""Tests for the /year/* public (e2e) endpoints (client fixture from conftest, SQLite)."""
 
-Uses the conftest.py client fixture (sync TestClient backed by the production
-Supabase PostgreSQL database via the app lifespan).
-
-No SQLite â€” Supabase PostgreSQL is required for async FastAPI tests.
-"""
-
-import os
-import uuid
-import pytest
-
-from src.config import get_settings
-from src.main import app
-
-_PROD_URL = os.environ.get("DATABASE_URL") or get_settings().database_url
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _prod_db_env():
-    """Ensure DATABASE_URL is the production Supabase URL."""
-    os.environ["DATABASE_URL"] = _PROD_URL
-    yield
-    os.environ.pop("DATABASE_URL", None)
-
-
-@pytest.fixture(autouse=True)
-def _clean_year_tables():
-    """After each test, remove any rows OUR test added to year tables."""
-    original = os.environ.get("DATABASE_URL")
-    os.environ["DATABASE_URL"] = _PROD_URL
-    yield
-    # Leave production data untouched â€” tests only read + create-idempotent
-    os.environ["DATABASE_URL"] = original or _PROD_URL
-
-
-@pytest.fixture
-def client():
-    """Sync TestClient using conftest pattern (session-scoped)."""
-    from starlette.testclient import TestClient
-    with TestClient(app) as tc:
-        yield tc
-
-
-# â”€â”€ E2E tests (public endpoints, no auth required) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_get_today_quote(client):
     r = client.get("/api/v1/year/quotes/today")
