@@ -4,6 +4,7 @@ Hasta 2 horarios (UTC) por usuario — a diferencia de year_service, que
 solo guarda uno. Ver docs/plans/2026-07-24-tspl-suscripcion-horarios.md
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -17,6 +18,9 @@ from src.schemas.tspl import TsplSubscriptionResponse, TsplSubscriptionListRespo
 logger = logging.getLogger(__name__)
 
 MAX_SUBSCRIPTIONS_PER_USER = 2
+# El tope no se puede expresar como constraint: las altas van de una en una.
+# shortcut: vale para un solo proceso uvicorn; con varios workers, pg_advisory_xact_lock(user_id).
+_add_lock = asyncio.Lock()
 
 
 async def get_my_subscriptions(db: AsyncSession, user_id: int) -> list[TsplSubscription]:
@@ -41,6 +45,11 @@ async def add_my_subscription(db: AsyncSession, user_id: int, hour: int) -> Tspl
     Returns:
         La fila de suscripción (nueva o existente).
     """
+    async with _add_lock:
+        return await _add_subscription(db, user_id, hour)
+
+
+async def _add_subscription(db: AsyncSession, user_id: int, hour: int) -> TsplSubscription:
     existing_rows = await get_my_subscriptions(db, user_id)
 
     for row in existing_rows:

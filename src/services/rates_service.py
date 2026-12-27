@@ -30,6 +30,11 @@ CURRENCY_MAP = {"USDT_TRC20": "USDT", "ECU": "EUR"}
 ChangeDirection = Literal["up", "down", "neutral"]
 
 
+def _as_utc(ts: datetime) -> datetime:
+    """SQLite devuelve fechas sin zona aunque la columna sea timezone=True."""
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
 def calculate_change(current: float, previous: float | None) -> ChangeDirection:
     """
     Calcula dirección del cambio entre tasa actual y anterior.
@@ -632,7 +637,7 @@ async def _compute_latest_rates(
 
         # Calcular edad de los datos
         if snapshots:
-            data_age = now - snapshots[0].fetched_at
+            data_age = now - _as_utc(snapshots[0].fetched_at)
             age_minutes = int(data_age.total_seconds() / 60)
             if age_minutes > max_age_minutes:
                 logger.warning(
@@ -819,7 +824,7 @@ async def _get_source_rates(
 
     # Calcular edad de datos
     updated_at = snapshots[0].fetched_at
-    data_age = now - updated_at
+    data_age = now - _as_utc(updated_at)
     age_minutes = int(data_age.total_seconds() / 60)
 
     if age_minutes > max_age_minutes:

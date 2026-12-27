@@ -210,7 +210,7 @@ async def get_eltoque_rates(
         return not_modified
 
     age_seconds = (
-        max(0, int((datetime.now(timezone.utc) - updated_at).total_seconds())) if updated_at else None
+        max(0, int((datetime.now(timezone.utc) - rates_service._as_utc(updated_at)).total_seconds())) if updated_at else None
     )
     return ElToqueRatesResponse(
         source='eltoque',

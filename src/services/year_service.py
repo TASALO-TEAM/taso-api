@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import select, func as sql_func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.year_quote import YearQuote
@@ -405,15 +406,22 @@ async def get_all_subscriptions(db: AsyncSession) -> SubscriptionListResponse:
 
 
 async def set_subscription(db: AsyncSession, user_id: int, hour: int) -> YearSubscription:
+    """Crea o actualiza la suscripcion del usuario (user_id es unico)."""
     stmt = select(YearSubscription).where(YearSubscription.user_id == user_id)
-    result = await db.execute(stmt)
-    existing = result.scalar_one_or_none()
+    existing = (await db.execute(stmt)).scalar_one_or_none()
     if existing:
         existing.hour = hour
     else:
         existing = YearSubscription(user_id=user_id, hour=hour)
         db.add(existing)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Doble toque: otro request la creo entre el select y el insert
+        await db.rollback()
+        existing = (await db.execute(stmt)).scalar_one()
+        existing.hour = hour
+        await db.commit()
     await db.refresh(existing)
     return existing
 
@@ -438,30 +446,8 @@ async def get_enabled_subscriptions(db: AsyncSession) -> list[YearSubscription]:
 # ── User-owned subscription helpers (no admin key required) ─────────────────
 
 
-async def set_my_subscription(
-    db: AsyncSession, user_id: int, hour: int
-) -> YearSubscription:
-    """Create or update *own* subscription (user-facing, no admin key).
-
-    Args:
-        db:      Async DB session.
-        user_id: Telegram user id — must be the caller's own id (enforced in router).
-        hour:    0–23 UTC hour for the daily alert.
-
-    Returns:
-        The upserted YearSubscription row.
-    """
-    stmt = select(YearSubscription).where(YearSubscription.user_id == user_id)
-    result = await db.execute(stmt)
-    existing = result.scalar_one_or_none()
-    if existing:
-        existing.hour = hour
-    else:
-        existing = YearSubscription(user_id=user_id, hour=hour)
-        db.add(existing)
-    await db.commit()
-    await db.refresh(existing)
-    return existing
+# El router ya obliga a que user_id sea el del propio usuario.
+set_my_subscription = set_subscription
 
 
 async def delete_my_subscription(db: AsyncSession, user_id: int) -> bool:
@@ -535,7 +521,11 @@ async def get_or_create_extra_flag(db: AsyncSession, year: int) -> YearExtraFlag
         return flag
     flag = YearExtraFlag(year=year, asked=False)
     db.add(flag)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        return (await db.execute(select(YearExtraFlag).where(YearExtraFlag.year == year))).scalar_one()
     await db.refresh(flag)
     return flag
 
