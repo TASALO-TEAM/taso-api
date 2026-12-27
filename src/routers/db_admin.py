@@ -6,6 +6,7 @@ local del VPS (src/cli/db.py). Ver
 docs/plans/2026-08-01-comando-db-gestion-retencion-tasas.md.
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -45,7 +46,7 @@ async def create_backup() -> BackupCreateResponse:
     """Crea un backup manual de la base de datos y aplica la retención
     configurada (por defecto 2 backups)."""
     try:
-        info = db_backup_service.create_backup()
+        info = await asyncio.to_thread(db_backup_service.create_backup)
     except BackupError as e:
         logger.error("❌ Error creando backup: %s", e)
         raise HTTPException(status_code=500, detail=str(e))

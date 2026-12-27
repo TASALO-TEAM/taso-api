@@ -34,7 +34,7 @@ async def fetch_bcc(
     }
     
     try:
-        async with httpx.AsyncClient(verify=False) as client:
+        async with httpx.AsyncClient() as client:
             response = await client.get(url, headers=headers, timeout=timeout)
             
             if response.status_code != 200:

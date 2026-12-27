@@ -115,3 +115,9 @@ Actualizado: 2026-11-11. Plan completo: `tasalo/docs/plans/2026-11-10-codigo-mue
 
 ### Herramientas
 - claude-mem no estaba disponible (sin MCP y el worker local 127.0.0.1:37777 no responde).
+
+### Despliegue (2026-12-27, ~13:16 Cuba y siguiente reinicio)
+- Lo anterior marcado "SIN DESPLEGAR" **ya esta desplegado** (OK de Ersus). Verificado: 2 POST de captura en 0,16 y 0,18 s, 0 capturas con navegador.
+- Auditoria 2 (verify=False en bcc.py) y 3 (backup bloqueante) **arreglados** y desplegados con este commit. El certificado de bc.gob.cu valida desde el VPS.
+- Auditoria 1 (puerto 8040): **NO cerrar aun**. `taso-ext` usa `http://tasalo.duckdns.org:8040` por defecto (`src/constants.js`, `manifest.json`). Orden: publicar taso-ext con `https://tasalo.duckdns.org` (como ya hace la de Firefox), esperar a que se actualicen los usuarios, y luego escuchar en 127.0.0.1.
+- Siguen pendientes: auditoria 4 y 5, y que `mowgli` active Obscura en su Claude Code.
