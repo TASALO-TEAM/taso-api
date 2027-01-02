@@ -138,9 +138,9 @@ async def admin_delete_subscription(user_id: int, db: AsyncSession = Depends(get
 
 @router.get("/extra-flag/{year}", response_model=dict)
 async def get_extra_flag(year: int, db: AsyncSession = Depends(get_db)):
-    """Get the extra-flag for a given year (creates if missing)."""
-    flag = await year_service.get_or_create_extra_flag(db, year)
-    return {"ok": True, "year": flag.year, "asked": flag.asked}
+    """Get the extra-flag for a given year (read only)."""
+    asked = await year_service.is_extra_flag_asked(db, year)
+    return {"ok": True, "year": year, "asked": asked}
 
 
 @admin_router.post("/extra-flag/{year}")
