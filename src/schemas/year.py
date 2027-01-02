@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 class QuoteCreate(BaseModel):
     """Request body for POST /year/quotes (add a new quote)."""
     quote_text: str = Field(..., min_length=5, description="Quote text, minimum 5 chars")
-    target_year: Optional[int] = Field(None, description="Target year for the quote position (current or next)")
 
 
 class QuoteResponse(BaseModel):

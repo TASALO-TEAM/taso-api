@@ -76,7 +76,10 @@ def _year_limit(year: int) -> int:
 
 async def _list_quotes_ordered(db: AsyncSession) -> list[YearQuote]:
     """Return all quotes ordered by their id ASC."""
-    result = await db.execute(select(YearQuote).order_by(YearQuote.id))
+    # id < 2 is a greeting stored by the old New Year job; day 1 is generated, never listed
+    result = await db.execute(
+        select(YearQuote).where(YearQuote.id >= 2).order_by(YearQuote.id)
+    )
     return list(result.scalars().all())
 
 
@@ -107,41 +110,26 @@ async def reindex_quotes(db: AsyncSession) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _get_quote_seq(index: int, target_year: int | None = None) -> QuoteContext:
-    """Given a 0-based *index* into the user-quote list, return contextual info.
+# The list is one continuous calendar starting this year. Each year takes
+# (days - 1) quotes, because day 1 is the generated greeting.
+FIRST_LIST_YEAR = 2026
 
-    Position 1 (id=1) = Feliz año — never in DB, handled in _get_quote_context.
-    index=0 maps to slot position=2 (day 2), index=365 → position=366.
 
-    If *target_year* is given, use it as the *reference year* instead of
-    ``datetime.now().year``.  This is important when the quote list has already
-    overflowed into the next year and the caller needs the *target-year* context
-    rather than the in-progress year.
-    """
-    now = datetime.now()
-    ref_year = target_year if target_year is not None else now.year
-    ref_limit = _year_limit(ref_year)
+def _first_index(year: int) -> int:
+    """0-based list index of January 2 of *year*."""
+    return sum(_year_limit(y) - 1 for y in range(FIRST_LIST_YEAR, year))
 
-    # index == 0 → second slot = day 2; index == 365 → day 366
-    position_in_list = index + 1   # 1-based in user-quote list (starts at slot 2)
-    day_of_year    = position_in_list + 1  # +1 because slot 1 = day 1 = Feliz año
 
-    if day_of_year <= ref_limit:
-        return QuoteContext(
-            current=day_of_year,
-            limit=ref_limit,
-            year=ref_year,
-            is_extra=False,
-        )
-
-    next_year   = ref_year + 1
-    extra_limit = _year_limit(next_year)
-    over        = day_of_year - ref_limit
+def _get_quote_seq(index: int) -> QuoteContext:
+    """Day and year on which the quote at 0-based list *index* is shown."""
+    year = FIRST_LIST_YEAR
+    while index >= _first_index(year + 1):
+        year += 1
     return QuoteContext(
-        current=over + 1,
-        limit=extra_limit,
-        year=next_year,
-        is_extra=True,
+        current=index - _first_index(year) + 2,
+        limit=_year_limit(year),
+        year=year,
+        is_extra=year > datetime.now().year,
     )
 
 
@@ -175,17 +163,16 @@ async def seed_quotes_if_empty(db: AsyncSession) -> dict:
 
 
 async def get_quote_stats(db: AsyncSession) -> QuoteStats:
-    total = await db.scalar(select(sql_func.count(YearQuote.id))) or 0
+    total = await db.scalar(
+        select(sql_func.count(YearQuote.id)).where(YearQuote.id >= 2)
+    ) or 0
     now = datetime.now()
-    today = now.timetuple().tm_yday
     limit = _year_limit(now.year)
-    # index into user-quote list (0-based): day 1 = Feliz año (not in list)
-    user_idx = max(0, today - 2)
-    # Wrap around only if we have actual quotes
-    count = total
-    current_index = user_idx % max(count, 1) if count > 0 else 0
-    has_reached_limit = total >= limit
-    next_year_count = max(0, total - limit)
+    user_idx = _first_index(now.year) + max(0, now.timetuple().tm_yday - 2)
+    current_index = user_idx % total if total else 0
+    next_year_start = _first_index(now.year + 1)
+    has_reached_limit = total >= next_year_start
+    next_year_count = max(0, total - next_year_start)
     return QuoteStats(
         total=total,
         limit=limit,
@@ -220,36 +207,16 @@ async def get_daily_quote(db: AsyncSession) -> DailyQuoteResponse:
         return DailyQuoteResponse(ok=True, quote=greeting, index=-1, context=ctx)
 
     # No quotes available
+    today_ctx = QuoteContext(current=day_of_year, limit=_year_limit(now.year),
+                             year=now.year, is_extra=False)
     if total == 0:
         placeholder = "⏳ El tiempo vuela, pero tú eres el piloto."
-        ctx = QuoteContext(current=day_of_year, limit=_year_limit(now.year),
-                           year=now.year, is_extra=False)
-        return DailyQuoteResponse(ok=True, quote=placeholder, index=-1, context=ctx)
+        return DailyQuoteResponse(ok=True, quote=placeholder, index=-1, context=today_ctx)
 
-    # Slots needed to reach today (excluyendo día 1 = Feliz año)
-    slots_needed = day_of_year - 2
-
-    if slots_needed >= total:
-        # Not enough quotes to fill all slots → pick random from available
-        chosen = random.choice(quotes)
-        ctx = _get_quote_seq(quotes.index(chosen))
-        return DailyQuoteResponse(
-            ok=True,
-            quote=chosen.quote_text,
-            index=chosen.id,
-            context=ctx,
-        )
-
-    # Enough quotes → deterministic position
-    idx = slots_needed
-    row = quotes[idx]
-    ctx = _get_quote_seq(idx)
-    return DailyQuoteResponse(
-        ok=True,
-        quote=row.quote_text,
-        index=row.id,
-        context=ctx,
-    )
+    # This year's slot; a random quote if the list does not reach it yet
+    idx = _first_index(now.year) + day_of_year - 2
+    row = quotes[idx] if idx < total else random.choice(quotes)
+    return DailyQuoteResponse(ok=True, quote=row.quote_text, index=row.id, context=today_ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -260,7 +227,6 @@ async def get_daily_quote(db: AsyncSession) -> DailyQuoteResponse:
 async def add_quote(
     db: AsyncSession,
     quote_text: str,
-    target_year: Optional[int] = None,
 ) -> tuple[Optional[YearQuote], bool]:
     """Append a new user quote as the last position in the ordered list.
 
@@ -474,44 +440,6 @@ async def delete_my_subscription(db: AsyncSession, user_id: int) -> bool:
 # ---------------------------------------------------------------------------
 # Extra Flag & New Year
 # ---------------------------------------------------------------------------
-
-
-async def is_new_year(db: AsyncSession, override_year: int | None = None) -> bool:
-    """Return True if today is January 1 AND a greeting quote hasn't been added yet."""
-    now = datetime.now()
-    check_year = override_year or now.year
-    if now.month != 1 or now.day != 1:
-        return False
-    greeting = f"🎉 Feliz año {check_year}!"
-    result = await db.execute(
-        select(YearQuote).where(YearQuote.quote_text == greeting).limit(1)
-    )
-    return result.scalar_one_or_none() is None
-
-
-async def add_new_year_greeting(db: AsyncSession, override_year: int | None = None) -> YearQuote | None:
-    """Add a 🎉 Feliz año {year}! greeting quote if today is Jan 1 and it doesn't exist."""
-    now = datetime.now()
-    add_year = override_year or now.year
-    if now.month != 1 or now.day != 1:
-        return None
-    greeting = f"🎉 Feliz año {add_year}!"
-    existing = (
-        await db.execute(
-            select(YearQuote).where(YearQuote.quote_text == greeting).limit(1)
-        )
-    ).scalar_one_or_none()
-    if existing:
-        return existing
-    db.add(YearQuote(quote_text=greeting))
-    await db.commit()
-    result = await db.execute(
-        select(YearQuote).where(YearQuote.quote_text == greeting).limit(1)
-    )
-    row = result.scalar_one_or_none()
-    if row:
-        logger.info("New year greeting added: %s", greeting)
-    return row
 
 
 async def get_or_create_extra_flag(db: AsyncSession, year: int) -> YearExtraFlag:
