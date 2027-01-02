@@ -144,21 +144,17 @@ async def init_year_scheduler(
     scheduler: AsyncIOScheduler,
     db_factory: Callable[[], AsyncSession]
 ) -> None:
-    """Saludo de Ano Nuevo (diario). Los avisos de /y los despacha el bot a las :00 UTC;
+    """Marca anual (diaria). Los avisos de /y los despacha el bot a las :00 UTC;
     la API ya no registra un cron por minuto que solo escribia en el log."""
     from src.services import year_service
 
     async def year_new_year_job() -> None:
-        """Daily at midnight UTC: check Jan 1, add greeting if missing, set extra flag."""
+        """Daily at midnight UTC: ensure this year's extra flag exists."""
         db = db_factory()
         try:
             async with db:
                 now = datetime.now(timezone.utc)
                 year = now.year
-                # Check if January 1 && no greeting yet
-                if await year_service.is_new_year(db, year):
-                    await year_service.add_new_year_greeting(db, year)
-                    logger.info("🎉 New year %s greeting added by cron", year)
                 # Ensure extra flag record exists for current year
                 await year_service.get_or_create_extra_flag(db, year)
         except Exception:
