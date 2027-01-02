@@ -16,7 +16,7 @@ import random
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import select, func as sql_func
+from sqlalchemy import select, update, func as sql_func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,17 +88,15 @@ async def reindex_quotes(db: AsyncSession) -> int:
 
     Returns number of rows updated.
     """
-    quotes = await _list_quotes_ordered(db)
+    ids = [q.id for q in await _list_quotes_ordered(db)]
     count = 0
-    for idx, quote in enumerate(quotes):
-        new_id = idx + 2  # id=1 is Feliz año (never stored in DB)
-        if quote.id != new_id:
-            # Save current text; update id; commit
-            old_text = quote.quote_text
-            # SQLAlchemy can't update PK in DB in-place reliably;
-            # delete + re-insert is the safe way.
-            await db.delete(quote)
-            db.add(YearQuote(id=new_id, quote_text=old_text))
+    # Ascending order: the target id is always free. Updating in place keeps created_at.
+    for new_id, old_id in enumerate(ids, start=2):
+        if old_id != new_id:
+            await db.execute(
+                update(YearQuote).where(YearQuote.id == old_id).values(id=new_id)
+                .execution_options(synchronize_session=False)
+            )
             count += 1
     await db.commit()
     logger.info("Reindexed %d quotes (now ids start at 2)", count)
@@ -215,7 +213,8 @@ async def get_daily_quote(db: AsyncSession) -> DailyQuoteResponse:
 
     # This year's slot; a random quote if the list does not reach it yet
     idx = _first_index(now.year) + day_of_year - 2
-    row = quotes[idx] if idx < total else random.choice(quotes)
+    # Seeded by date: the same fallback quote for everyone all day
+    row = quotes[idx] if idx < total else random.Random(now.toordinal()).choice(quotes)
     return DailyQuoteResponse(ok=True, quote=row.quote_text, index=row.id, context=today_ctx)
 
 
@@ -304,12 +303,13 @@ async def delete_quote(db: AsyncSession, quote_id: int) -> bool:
     row = await get_quote_by_id(db, quote_id)
     if not row:
         return False
+    text = row.quote_text
     await db.delete(row)
-    await db.commit()
-    logger.info("Deleted quote id=%s (%s)", quote_id, row.quote_text[:60])
+    await db.flush()  # one transaction: reindex_quotes commits both
 
     # Reindex remaining quotes so maps are contiguous again
     await reindex_quotes(db)
+    logger.info("Deleted quote id=%s (%s)", quote_id, text[:60])
     return True
 
 
@@ -440,6 +440,12 @@ async def delete_my_subscription(db: AsyncSession, user_id: int) -> bool:
 # ---------------------------------------------------------------------------
 # Extra Flag & New Year
 # ---------------------------------------------------------------------------
+
+
+async def is_extra_flag_asked(db: AsyncSession, year: int) -> bool:
+    """Read only: a public GET must not create rows."""
+    stmt = select(YearExtraFlag.asked).where(YearExtraFlag.year == year)
+    return bool(await db.scalar(stmt))
 
 
 async def get_or_create_extra_flag(db: AsyncSession, year: int) -> YearExtraFlag:
